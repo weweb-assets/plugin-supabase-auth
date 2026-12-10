@@ -258,11 +258,7 @@ export default {
             const user_metadata = Array.isArray(metadata)
                 ? metadata.reduce((obj, item) => ({ ...obj, [item.key]: item.value }), {})
                 : metadata;
-            let emailRedirectTo;
-            /* wwEditor:start */
-            if (type === 'email' && wwLib.editor?.isolatedCanvas) requirePublishedEmailLink();
-            /* wwEditor:end */
-            if (!emailRedirectTo && redirectPage) emailRedirectTo = appReturnUrl(redirectPage);
+            const emailRedirectTo = redirectPage && appReturnUrl(redirectPage, true);
 
             const { data, error } = await this.publicInstance.auth.signUp(
                 type === 'email'
@@ -345,15 +341,9 @@ export default {
         else if (type === 'phone' && !phone) throw new Error('Phone is required.');
 
         try {
-            let emailRedirectTo;
-            /* wwEditor:start */
-            // This landing page is used by email templates that include a link alongside the code.
-            if (type === 'email' && wwLib.editor?.isolatedCanvas)
-                emailRedirectTo = new URL('/auth/preview/signin', window.location.origin).href;
-            /* wwEditor:end */
             const { data, error } = await this.publicInstance.auth.signInWithOtp(
                 type === 'email'
-                    ? { email, options: { captchaToken, shouldCreateUser, emailRedirectTo } }
+                    ? { email, options: { captchaToken, shouldCreateUser } }
                     : { phone, options: { channel, captchaToken, shouldCreateUser } }
             );
             if (error) throw new Error(error.message, { cause: error });
@@ -508,9 +498,6 @@ export default {
 
         const user_metadata = (metadata || []).reduce((obj, item) => ({ ...obj, [item.key]: item.value }), {});
 
-        /* wwEditor:start */
-        if (email && wwLib.editor?.isolatedCanvas) requirePublishedEmailLink();
-        /* wwEditor:end */
         const { data: result, error } = await this.publicInstance.auth.updateUser({ email, phone, data: user_metadata });
         if (error) throw new Error(error.message, { cause: error });
         return result;
@@ -642,16 +629,13 @@ const getDoc = async (url, apiKey, { branchSlug } = {}) => {
 };
 /* wwEditor:end */
 
-/* wwEditor:start */
-function requirePublishedEmailLink() {
-    throw new Error('Test email links on a published app. Numeric one-time codes are available in editor Preview.');
-}
-/* wwEditor:end */
-
+// Email links open in a new tab and keep the editor page URL used before isolation,
+// so existing Supabase redirect allow lists keep working. The editor forwards the
+// link's query to the canvas. Provider redirects return to the canvas itself.
 function appReturnUrl(page, email = false) {
     /* wwEditor:start */
     if (wwLib.editor?.isolatedCanvas) {
-        if (email) requirePublishedEmailLink();
+        if (email) return wwLib.editor.embeddedAuthCallback(page);
         return wwLib.editor.previewPageUrl(page || wwLib.store.websiteData.page.id);
     }
     /* wwEditor:end */
