@@ -208,8 +208,7 @@ export default {
                 auth = await wwLib.editor.supabasePreviewAuth(
                     runtimeProjectUrl,
                     effectivePublicKey,
-                    config.resolvedEnvironment,
-                    true
+                    config.resolvedEnvironment
                 );
             }
             /* wwEditor:end */
@@ -261,7 +260,7 @@ export default {
                 : metadata;
             let emailRedirectTo;
             /* wwEditor:start */
-            if (type === 'email' && wwLib.editor?.isolatedCanvas) emailRedirectTo = previewEmailReturn(redirectPage);
+            if (type === 'email' && wwLib.editor?.isolatedCanvas) requirePublishedEmailLink();
             /* wwEditor:end */
             if (!emailRedirectTo && redirectPage) emailRedirectTo = appReturnUrl(redirectPage);
 
@@ -348,14 +347,9 @@ export default {
         try {
             let emailRedirectTo;
             /* wwEditor:start */
-            // A numeric code can be verified inside the embedded canvas. Email links
-            // can return only to the top-level preview that owns the PKCE verifier.
-            if (type === 'email' && wwLib.editor?.isolatedCanvas) {
-                emailRedirectTo =
-                    window.parent === window
-                        ? previewEmailReturn()
-                        : new URL('/auth/preview/signin', window.location.origin).href;
-            }
+            // This landing page is used by email templates that include a link alongside the code.
+            if (type === 'email' && wwLib.editor?.isolatedCanvas)
+                emailRedirectTo = new URL('/auth/preview/signin', window.location.origin).href;
             /* wwEditor:end */
             const { data, error } = await this.publicInstance.auth.signInWithOtp(
                 type === 'email'
@@ -514,14 +508,10 @@ export default {
 
         const user_metadata = (metadata || []).reduce((obj, item) => ({ ...obj, [item.key]: item.value }), {});
 
-        let options;
         /* wwEditor:start */
-        if (email && wwLib.editor?.isolatedCanvas) options = { emailRedirectTo: previewEmailReturn() };
+        if (email && wwLib.editor?.isolatedCanvas) requirePublishedEmailLink();
         /* wwEditor:end */
-        const { data: result, error } = await this.publicInstance.auth.updateUser(
-            { email, phone, data: user_metadata },
-            options
-        );
+        const { data: result, error } = await this.publicInstance.auth.updateUser({ email, phone, data: user_metadata });
         if (error) throw new Error(error.message, { cause: error });
         return result;
     },
@@ -653,15 +643,15 @@ const getDoc = async (url, apiKey, { branchSlug } = {}) => {
 /* wwEditor:end */
 
 /* wwEditor:start */
-function previewEmailReturn(page) {
-    return wwLib.editor.previewEmailReturn(page || wwLib.store.websiteData.page.id);
+function requirePublishedEmailLink() {
+    throw new Error('Test email links on a published app. Numeric one-time codes are available in editor Preview.');
 }
 /* wwEditor:end */
 
 function appReturnUrl(page, email = false) {
     /* wwEditor:start */
     if (wwLib.editor?.isolatedCanvas) {
-        if (email) return previewEmailReturn(page);
+        if (email) requirePublishedEmailLink();
         return wwLib.editor.previewPageUrl(page || wwLib.store.websiteData.page.id);
     }
     /* wwEditor:end */
