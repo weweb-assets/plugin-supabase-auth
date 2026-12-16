@@ -356,18 +356,28 @@ export default {
     async signInProvider({ provider, redirectPage, queryParams, scopes, skipBrowserRedirect }) {
         if (!this.publicInstance) throw new Error('Invalid Supabase Auth configuration.');
         if (!provider) throw new Error('Provider is required.');
-        const redirectTo = appReturnUrl(redirectPage);
         try {
+            const options = {
+                scopes,
+                queryParams: Array.isArray(queryParams)
+                    ? Object.fromEntries(queryParams.map(param => [param.key, param.value]))
+                    : queryParams,
+                skipBrowserRedirect,
+            };
+            /* wwEditor:start */
+            if (typeof wwLib.editor?.signInWithSupabaseProvider === 'function') {
+                const data = await wwLib.editor.signInWithSupabaseProvider(this.publicInstance.auth, {
+                    provider,
+                    options: { ...options, redirectTo: wwLib.editor.embeddedAuthCallback(redirectPage) },
+                });
+                // The editor sets the session on our client. Wait for SIGNED_IN to publish the user and roles.
+                while (this.pendingAuthRefresh) await this.pendingAuthRefresh;
+                return data;
+            }
+            /* wwEditor:end */
             const { data, error } = await this.publicInstance.auth.signInWithOAuth({
                 provider,
-                options: {
-                    redirectTo,
-                    scopes,
-                    queryParams: Array.isArray(queryParams)
-                        ? Object.fromEntries(queryParams.map(param => [param.key, param.value]))
-                        : queryParams,
-                    skipBrowserRedirect,
-                },
+                options: { ...options, redirectTo: appReturnUrl(redirectPage) },
             });
             if (error) throw new Error(error.message, { cause: error });
             return data;
@@ -635,7 +645,7 @@ const getDoc = async (url, apiKey, { branchSlug } = {}) => {
 
 // Email links open in a new tab and keep the editor page URL used before isolation,
 // so existing Supabase redirect allow lists keep working. The editor forwards the
-// link's query to the canvas. Provider redirects return to the canvas itself.
+// link's query to the canvas. Older editors redirect providers to the canvas itself.
 function appReturnUrl(page, email = false) {
     /* wwEditor:start */
     if (wwLib.editor?.isolatedCanvas) {
