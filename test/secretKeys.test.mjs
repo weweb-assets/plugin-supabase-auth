@@ -297,3 +297,27 @@ test('published apps let the SDK redirect to the selected page in the same tab',
     const result = await plugin.signInProvider({ provider: 'google', redirectPage: PAGE });
     assert.equal(result.provider, 'google');
 });
+
+test('Preview with skipBrowserRedirect returns the sign-in URL without opening the editor window', async () => {
+    const { plugin, wwLib } = fixture();
+    const data = { provider: 'google', url: 'https://fixture.supabase.co/auth/v1/authorize' };
+    wwLib.editor = {
+        isolatedCanvas: true,
+        previewPageUrl: page => `https://canvas.example/${page}`,
+        embeddedAuthCallback: page => `https://editor.example/${page || ''}`,
+        async signInWithSupabaseProvider() {
+            throw new Error('the editor window must not open');
+        },
+    };
+    wwLib.store = { websiteData: { page: { id: PAGE } } };
+    plugin.publicInstance = {
+        auth: {
+            async signInWithOAuth({ options }) {
+                assert.equal(options.skipBrowserRedirect, true);
+                assert.equal(options.redirectTo, `https://canvas.example/${PAGE}`);
+                return { data };
+            },
+        },
+    };
+    assert.equal(await plugin.signInProvider({ provider: 'google', skipBrowserRedirect: true }), data);
+});

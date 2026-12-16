@@ -365,7 +365,8 @@ export default {
                 skipBrowserRedirect,
             };
             /* wwEditor:start */
-            if (typeof wwLib.editor?.signInWithSupabaseProvider === 'function') {
+            // With skipBrowserRedirect the workflow opens the returned URL itself, as in the published app.
+            if (!skipBrowserRedirect && typeof wwLib.editor?.signInWithSupabaseProvider === 'function') {
                 const data = await wwLib.editor.signInWithSupabaseProvider(this.publicInstance.auth, {
                     provider,
                     options: { ...options, redirectTo: wwLib.editor.embeddedAuthCallback(redirectPage) },
