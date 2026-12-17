@@ -11,7 +11,7 @@ function fixture(privateApiKey = 'sb_secret_fixture', pluginSource = source, aut
         browserCalls = [];
     const config = { privateApiKey, publicApiKey: 'sb_publishable_fixture', projectUrl: 'https://fixture.supabase.co' };
     const compiled = pluginSource.replace(/^import\s[\s\S]*?;$/gm, '').replace('export default {', 'const plugin = {');
-    const { plugin } = vm.runInNewContext(`${compiled}\n;({plugin})`, {
+    const { plugin, wwLib, window } = vm.runInNewContext(`${compiled}\n;({plugin, wwLib, window})`, {
         getCurrentSupabaseSettings: () => config,
         resolveRuntimeProjectUrl: value => value.projectUrl,
         createClient: (_url, key) => {
@@ -49,7 +49,7 @@ function fixture(privateApiKey = 'sb_secret_fixture', pluginSource = source, aut
               : [];
         return { data: { data } };
     };
-    return { plugin, clients, requests, browserCalls };
+    return { plugin, clients, requests, browserCalls, wwLib, window };
 }
 
 test('creates only the public SDK instance with new keys and loads schema via the server', async () => {
@@ -197,4 +197,127 @@ test('sign out completes after an offline revocation only when the SDK removed t
         return { error: new Error('fixture offline') };
     };
     await plugin.signOut();
+});
+
+const PAGE = '22222222-2222-4222-8222-222222222222';
+
+test('Preview signs in through the editor and waits for the signed-in user and roles', async () => {
+    let notify;
+    const session = { user: { id: USER } };
+    const { plugin, wwLib } = fixture(undefined, source, {
+        onAuthStateChange(callback) {
+            notify = callback;
+        },
+        getSession: async () => ({ data: { session } }),
+    });
+    const data = { provider: 'google', url: 'https://fixture.supabase.co/auth/v1/authorize' };
+    wwLib.wwVariable = { getValue: () => null };
+    wwLib.editor = {
+        isolatedCanvas: true,
+        supabasePreviewAuth: async () => ({}),
+        embeddedAuthCallback: page => `https://editor.example/${page}`,
+        async signInWithSupabaseProvider(auth, { provider, options }) {
+            assert.equal(auth, plugin.publicInstance.auth);
+            assert.equal(provider, 'google');
+            assert.equal(options.redirectTo, `https://editor.example/${PAGE}`);
+            assert.equal(options.scopes, 'email');
+            assert.equal(options.queryParams.prompt, 'select_account');
+            assert.equal(options.skipBrowserRedirect, false);
+            notify('SIGNED_IN', session);
+            return data;
+        },
+    };
+    await plugin.load('https://fixture.supabase.co', 'sb_publishable_fixture');
+    plugin.getUserRoles = async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        return [{ id: 2 }];
+    };
+    const result = await plugin.signInProvider({
+        provider: 'google',
+        redirectPage: PAGE,
+        scopes: 'email',
+        queryParams: [{ key: 'prompt', value: 'select_account' }],
+        skipBrowserRedirect: false,
+    });
+    assert.equal(result, data);
+    assert.equal(plugin.user.id, USER);
+    assert.equal(plugin.user.roles[0].id, 2);
+    assert.equal(plugin.isAuthenticated, true);
+});
+
+test('Preview preserves the Redirect URLs hint from the editor without retrying OAuth', async () => {
+    const { plugin, wwLib } = fixture();
+    plugin.publicInstance = { auth: {} };
+    const error = new Error('Add https://editor.example/ to Redirect URLs.', {
+        cause: { code: 'AUTH_POPUP_NO_RESPONSE' },
+    });
+    wwLib.editor = {
+        embeddedAuthCallback: page => `https://editor.example/${page || ''}`,
+        async signInWithSupabaseProvider(auth, { options }) {
+            assert.equal(options.redirectTo, 'https://editor.example/');
+            throw error;
+        },
+    };
+    await assert.rejects(plugin.signInProvider({ provider: 'google' }), actual => actual === error);
+});
+
+test('older Preview keeps the canvas redirect and the SDK options', async () => {
+    const { plugin, wwLib } = fixture();
+    wwLib.editor = { isolatedCanvas: true, previewPageUrl: page => `https://canvas.example/${page}` };
+    wwLib.store = { websiteData: { page: { id: PAGE } } };
+    const queryParams = { prompt: 'consent' };
+    const data = { provider: 'google', url: 'https://fixture.supabase.co/auth/v1/authorize' };
+    plugin.publicInstance = {
+        auth: {
+            async signInWithOAuth({ options }) {
+                assert.equal(options.redirectTo, `https://canvas.example/${PAGE}`);
+                assert.equal(options.queryParams, queryParams);
+                assert.equal(options.skipBrowserRedirect, true);
+                return { data };
+            },
+        },
+    };
+    assert.equal(await plugin.signInProvider({ provider: 'google', queryParams, skipBrowserRedirect: true }), data);
+});
+
+test('published apps let the SDK redirect to the selected page in the same tab', async () => {
+    const published = source.replace(/\/\* wwEditor:start \*\/[\s\S]*?\/\* wwEditor:end \*\//g, '');
+    const { plugin, wwLib, window } = fixture(undefined, published);
+    window.location = { origin: 'https://app.example' };
+    wwLib.wwPageHelper = { getPagePath: page => (page === PAGE ? '/welcome' : '/') };
+    plugin.publicInstance = {
+        auth: {
+            async signInWithOAuth({ provider, options }) {
+                assert.equal(options.redirectTo, 'https://app.example/welcome');
+                assert.equal(options.skipBrowserRedirect, undefined);
+                return { data: { provider } };
+            },
+        },
+    };
+    const result = await plugin.signInProvider({ provider: 'google', redirectPage: PAGE });
+    assert.equal(result.provider, 'google');
+});
+
+test('Preview with skipBrowserRedirect returns the sign-in URL without opening the editor window', async () => {
+    const { plugin, wwLib } = fixture();
+    const data = { provider: 'google', url: 'https://fixture.supabase.co/auth/v1/authorize' };
+    wwLib.editor = {
+        isolatedCanvas: true,
+        previewPageUrl: page => `https://canvas.example/${page}`,
+        embeddedAuthCallback: page => `https://editor.example/${page || ''}`,
+        async signInWithSupabaseProvider() {
+            throw new Error('the editor window must not open');
+        },
+    };
+    wwLib.store = { websiteData: { page: { id: PAGE } } };
+    plugin.publicInstance = {
+        auth: {
+            async signInWithOAuth({ options }) {
+                assert.equal(options.skipBrowserRedirect, true);
+                assert.equal(options.redirectTo, `https://canvas.example/${PAGE}`);
+                return { data };
+            },
+        },
+    };
+    assert.equal(await plugin.signInProvider({ provider: 'google', skipBrowserRedirect: true }), data);
 });
